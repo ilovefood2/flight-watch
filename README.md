@@ -1,9 +1,9 @@
-# flight-watch — YYZ ⇄ 上海浦东 直飞票价监控（2027）
+# flight-watch — 多伦多往返上海、北京的直飞商务舱（2027）
 
-只监控直飞商务舱往返票价。Google Flights 扫多伦多 ⇄ 上海浦东，Trip.com 还覆盖多伦多 ⇄ 北京。到价后通过 Telegram 推送，并附上对应平台的搜索链接。
+只监控直飞商务舱往返票价。Google Flights 查多伦多皮尔逊（YYZ）往返上海浦东（PVG）和北京首都（PEK）。Trip.com 按城市搜索多伦多、上海和北京的机场。到价后通过 Telegram 推送，并附上对应平台的搜索链接。
 
-**两个方向都扫**：多伦多出发的往返（YYZ→PVG→YYZ）和上海出发的往返（PVG→YYZ→PVG）。
-这是两个独立定价的市场，差价可以很大 —— 2027-02-10 同一天，商务舱从上海出发
+每条航线都查两个方向。可以从多伦多飞往北京或上海再返回，也可以从北京或上海飞往多伦多再返回。
+同一条航线从不同城市出发，往返票价可能相差很大 —— 2027-02-10 同一天，商务舱从上海出发
 CA$7,799，从多伦多出发 CA$10,558，**差 2,759**。
 
 不需要 API key：脚本自己拼 Google Flights 的 `tfs` protobuf 搜索参数，解析服务端
@@ -50,7 +50,7 @@ systemctl --user start flight-watch.service       # 立刻跑一次
 journalctl --user -u flight-watch.service -f      # 看日志
 ```
 
-配置都在 `~/flight-watch/.env`（`chmod 600`，不进 git）。
+配置都在 `~/flight-watch/.env`（`chmod 600`，不进 git）。旧配置只列上海时，更新代码后也会自动扫描北京。`ROUTES` 和 `JS_ROUTES` 可以分别为两个平台添加其他航线。
 
 **为什么用树莓派而不是 GitHub Actions**：
 1. GitHub 的定时任务实测平均 **96 分钟**才跑一次（cron 写的是 30 分钟），最慢 223 分钟

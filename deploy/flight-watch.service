@@ -1,5 +1,5 @@
 [Unit]
-Description=Flight fare scan (YYZ<->PVG, 2027)
+Description=Nonstop business fare scan (Toronto to/from Shanghai and Beijing, 2027)
 After=network-online.target
 Wants=network-online.target
 
