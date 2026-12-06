@@ -38,7 +38,8 @@ TELEGRAM_CHAT_ID=
 # Scan window and scope
 WINDOW_START=2027-01-01
 WINDOW_END=2027-12-31
-ROUTES=YYZ-PVG,PVG-YYZ
+# Toronto–Shanghai and Toronto–Beijing are always scanned in both directions.
+# Extra Google airport pairs can be added with ROUTES.
 TRIP_LENGTHS=14,21,28
 MAX_WEEKDAYS=20
 SLICES=24
@@ -49,7 +50,7 @@ ALERT_DROP=0
 DROP_CEILING_BUSINESS=6000
 
 # Trip.com browser scan (slow; sees Air China / China Eastern)
-JS_ROUTES=yto-sha,sha-yto,yto-bjs,bjs-yto
+# Extra Trip.com city pairs can be added with JS_ROUTES.
 JS_PER_RUN=12
 ENVEOF
   chmod 600 .env

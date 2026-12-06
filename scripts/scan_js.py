@@ -27,9 +27,10 @@ from datetime import date, datetime, timedelta
 
 from playwright.sync_api import sync_playwright
 
-# Trip.com city codes: yto=Toronto, bjs=Beijing(all), sha=Shanghai(all)
-ROUTES = [tuple(r.split("-")) for r in
-          os.environ.get("JS_ROUTES", "yto-bjs,yto-sha,bjs-yto,sha-yto").split(",")]
+from routes import monitored_routes
+
+# Trip.com searches all airports in each city.
+ROUTES = monitored_routes("JS_ROUTES", "yto", "sha", "bjs")
 CITY_ZH = {"yto": "多伦多", "bjs": "北京", "sha": "上海"}
 # Trip.com cabin codes
 CABINS = {"business": "c"}
@@ -94,6 +95,8 @@ def google_leads(limit):
     dates Google already likes - that is where Trip.com's extra carriers are
     most likely to undercut it.
     """
+    if limit <= 0:
+        return []
     try:
         prices = json.load(open(GOOGLE_STATE)).get("prices", {})
     except (OSError, json.JSONDecodeError):
@@ -106,7 +109,7 @@ def google_leads(limit):
             o, d = AIRPORT_TO_CITY.get(pair[:3]), AIRPORT_TO_CITY.get(pair[3:])
         except ValueError:
             continue
-        if cabin not in CABINS or not o or not d or dep <= date.today().isoformat():
+        if cabin not in CABINS or (o, d) not in ROUTES or dep <= date.today().isoformat():
             continue
         rows.append((price, (o, d, dep, ret)))
     rows.sort()
@@ -119,7 +122,7 @@ def google_leads(limit):
     return out
 
 
-def build_targets():
+def build_targets(cursor):
     start = max(date.fromisoformat(WINDOW_START), date.today() + timedelta(days=1))
     end = date.fromisoformat(WINDOW_END)
     full = []
@@ -132,23 +135,23 @@ def build_targets():
                     full.append((dc, ac, d.isoformat(), ret.isoformat()))
         d += timedelta(days=1)
     if not full:
-        return []
-    # Walk the window a slice at a time; the offset rides the clock so
-    # consecutive runs pick up where the last one left off.
-    # Half the budget verifies Google's current best dates, half keeps
-    # crawling the window so dates Google cannot price still get looked at.
+        return [], 0
+    # Resume at the first unswept itinerary. With a fixed stride, cheap
+    # Shanghai leads could consume the budget before the Beijing rows on every run.
     leads = google_leads(PER_RUN // 2)
-    slices = max(1, (len(full) + PER_RUN - 1) // PER_RUN)
-    off = (int(time.time() // 3600) % slices) * PER_RUN
-    sweep = full[off:off + (PER_RUN - len(leads))]
-    targets, seen = [], set()
-    for t in leads + sweep:
-        if t not in seen:
-            seen.add(t)
-            targets.append(t)
+    targets, seen = list(leads), set(leads)
+    cursor %= len(full)
+    for _ in range(len(full)):
+        if len(targets) >= PER_RUN:
+            break
+        target = full[cursor]
+        cursor = (cursor + 1) % len(full)
+        if target not in seen:
+            seen.add(target)
+            targets.append(target)
     print(f"{len(full)} itineraries in window; this run does {len(targets)} "
           f"({len(leads)} following Google's cheapest, {len(targets)-len(leads)} sweeping)")
-    return targets
+    return targets, cursor
 
 
 def scrape(page, u):
@@ -187,14 +190,15 @@ def scrape(page, u):
 
 
 def main():
-    old = {}
+    state = {}
     if os.path.exists(STATE_PATH):
         try:
-            old = json.load(open(STATE_PATH)).get("prices", {})
+            state = json.load(open(STATE_PATH))
         except (json.JSONDecodeError, OSError):
-            old = {}
+            state = {}
 
-    targets = build_targets()
+    old = state.get("prices", {})
+    targets, next_cursor = build_targets(state.get("sweep_cursor", 0))
     new, alerts = dict(old), []
     attempts = misses = no_service = 0
 
@@ -268,7 +272,7 @@ def main():
     alerts.sort(key=lambda a: a["price"])
     os.makedirs(os.path.dirname(STATE_PATH) or ".", exist_ok=True)
     json.dump({"updated": datetime.now().astimezone().isoformat(timespec="seconds"),
-               "prices": new}, open(STATE_PATH, "w"), indent=1, sort_keys=True)
+               "sweep_cursor": next_cursor, "prices": new}, open(STATE_PATH, "w"), indent=1, sort_keys=True)
     json.dump({"alerts": alerts, "blocked": blocked, "hard_blocked": blocked,
                "soft_blocked": False, "attempts": attempts, "failures": misses,
                "no_service": no_service,

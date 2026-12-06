@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Scan Google Flights for nonstop YYZ<->PVG fares and flag price drops.
+"""Scan Google Flights for nonstop Toronto–Shanghai and Toronto–Beijing fares and flag price drops.
 
 No API key required. Builds Google Flights' own `tfs` protobuf search parameter
 and parses the server-rendered HTML, reading prices from the stable
 `aria-label="<n> Canadian dollars"` markers.
 
-Scans round trips in BOTH directions (originating in Toronto and originating in
-Shanghai) because those are separately-filed fare markets and often priced very
+Scans round trips in BOTH directions (originating in Toronto, Shanghai or
+Beijing) because those are separately-filed fare markets and often priced very
 differently.
 
 Each run checks the WATCHLIST plus one rotating slice of the search space, so
@@ -26,9 +26,9 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
 
-# Round trips originating at each end. These are different fare markets.
-ROUTES = [tuple(r.split("-")) for r in
-          os.environ.get("ROUTES", "YYZ-PVG,PVG-YYZ").split(",")]
+from routes import monitored_routes
+
+ROUTES = monitored_routes("ROUTES", "YYZ", "PVG", "PEK")
 CABINS = {"business": 3}  # Google Flights seat-class enum
 CABIN_ZH = {"business": "商务"}
 
@@ -173,25 +173,26 @@ def build_targets(horizon):
     """
     start = max(date.fromisoformat(WINDOW_START), date.today() + timedelta(days=1))
     end = min(date.fromisoformat(WINDOW_END), horizon)
-    full = []
+    date_pairs = []
     d = start
     while d <= end:
         for n in TRIP_LENGTHS:
             ret = d + timedelta(days=n)
             if weekdays_between(d, ret) <= MAX_WEEKDAYS:
-                for o, dst in ROUTES:
-                    full.append((o, dst, d.isoformat(), ret.isoformat()))
+                date_pairs.append((d.isoformat(), ret.isoformat()))
         d += timedelta(days=1)
 
     slice_no = int(time.time() // 1800) % SLICES
-    rotating = [t for i, t in enumerate(full) if i % SLICES == slice_no]
+    # Check both cities and both directions for each selected travel date.
+    rotating = [(o, dst, dep, ret) for dep, ret in date_pairs[slice_no::SLICES]
+                for o, dst in ROUTES]
     seen, targets = set(), []
     for t in WATCHLIST + rotating:
         if t not in seen and start.isoformat() <= t[2] <= end.isoformat():
             seen.add(t)
             targets.append(t)
     print(f"horizon {horizon} | slice {slice_no + 1}/{SLICES}: "
-          f"{len(targets)} itineraries ({len(full)} in window)")
+          f"{len(targets)} itineraries ({len(date_pairs) * len(ROUTES)} in window)")
     return targets
 
 
@@ -208,7 +209,7 @@ def main():
     horizon = booking_horizon(horizon_cache)
     new = dict(old)
     alerts = []
-    attempts = failures = 0
+    attempts = failures = priced = 0
     canary_total = canary_priced = 0
     watch = set(WATCHLIST)
 
@@ -224,6 +225,7 @@ def main():
             failures += failed
             if price is None:
                 continue
+            priced += 1
             canary_priced += is_canary
 
             prev = old.get(key)
@@ -254,7 +256,8 @@ def main():
     #      which is indistinguishable from "no nonstop on this date" unless
     #      you know the date *should* have flights. That's the canary.
     hard_blocked = attempts > 0 and failures / attempts > 0.8
-    soft_blocked = canary_total > 0 and canary_priced == 0
+    # A valid Beijing quote can arrive even when all Shanghai canaries are empty.
+    soft_blocked = canary_total > 0 and priced == 0
     blocked = hard_blocked or soft_blocked
 
     alerts.sort(key=lambda a: a["price"])
