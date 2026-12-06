@@ -77,7 +77,8 @@ def send(text):
 
 def main():
     try:
-        data = json.load(open(ALERTS_PATH))
+        with open(ALERTS_PATH) as alerts_file:
+            data = json.load(alerts_file)
     except (OSError, json.JSONDecodeError):
         print("no alerts.json - nothing to do.")
         return
@@ -111,7 +112,7 @@ def main():
         ("🧪 <b>测试</b> · 便宜票提醒" if TEST_MODE else "✈️ <b>便宜票提醒</b>"),
         f"<b>{best['cabin_zh']} CA${cad(best['price'])}</b>  "
         f"{best.get('route','')}  "
-        f"{best['dep']} 出发 · 单程直飞",
+        f"{best['dep']} 去程 · {best['ret']} 返程",
         "",
     ]
     any_mu = False
@@ -125,14 +126,14 @@ def main():
         lines.append(
             f"• {a['cabin_zh']} <b>CA${cad(a['price'])}</b>{delta}　"
             f"{a.get('route','')}　"
-            f"{a['dep']} 出发{mu}\n"
+            f"{a['dep']} 去程 · {a['ret']} 返程{mu}\n"
             f"　<a href=\"{html.escape(a['url'], quote=True)}\">在 {booking_site(a['url'])} 打开</a>"
             f"　<i>{html.escape(a['why'])}</i>"
         )
     if len(alerts) > MAX_LINES:
         lines.append(f"\n…另有 {len(alerts) - MAX_LINES} 个也符合条件")
 
-    lines.append("\n<i>单程直飞含税 · 1 成人 · CAD</i>")
+    lines.append("\n<i>往返直飞 · 含税总价 · 1 成人 · CAD</i>")
     if any_mu:
         lines.append(
             "<i>⚠️ Google 不在服务端给东航报价，标记的日期东航也飞直飞且可能更便宜，"

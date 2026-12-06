@@ -1,15 +1,15 @@
 """Display business fares from the two scanners, including saved alerts."""
 from urllib.parse import urlsplit
 
-from watch import GOOGLE_ROUTES, TRIP_ROUTES, departure_dates, matching_price
+from watch import GOOGLE_ROUTES, TRIP_ROUTES, matching_price, search_window, valid_dates
 
 
 def business_alerts(data):
-    dates = set(departure_dates())
+    window = search_window()
     return [a for a in data.get("alerts", [])
-            if a.get("trip_type") == "oneway" and a.get("cabin") == "business"
+            if a.get("trip_type") == "roundtrip" and a.get("cabin") == "business"
             and (a.get("origin"), a.get("dest")) in GOOGLE_ROUTES + TRIP_ROUTES
-            and a.get("dep") in dates and matching_price(a.get("price"))]
+            and valid_dates(a.get("dep"), a.get("ret"), window) and matching_price(a.get("price"))]
 
 
 def booking_site(url):

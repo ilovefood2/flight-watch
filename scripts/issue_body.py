@@ -39,19 +39,19 @@ if not alerts:
 
 best = alerts[0]
 print(f"**{best['cabin_zh']} CA${cad(best['price'])}** {best.get('route','')} — "
-      f"{best['dep']} 出发 · 单程直飞\n")
-print("| 舱位 | 航线 | 价格 | 变化 | 出发 | 触发原因 | 东航 |")
-print("|---|---|---|---|---|---|---|")
+      f"{best['dep']} 去程 · {best['ret']} 返程\n")
+print("| 舱位 | 航线 | 价格 | 变化 | 去程 | 返程 | 触发原因 | 东航 |")
+print("|---|---|---|---|---|---|---|---|")
 for a in alerts:
     drop = (a["prev"] - a["price"]) if a.get("prev") else 0
     delta = f"↓{cad(drop)}" if drop > 0 else "—"
     print(
         f"| {a['cabin_zh']} | {a.get('route','')} | "
         f"[{booking_site(a['url'])} · CA${cad(a['price'])}]({a['url']}) | {delta} | "
-        f"{a['dep']} | {a['why']} | "
+        f"{a['dep']} | {a['ret']} | {a['why']} | "
         f"{'⚠️ 同日有直飞，Google 未报价' if a.get('mu_unpriced') else '—'} |"
     )
-print("\n单程直飞含税 · 1 成人 · CAD")
+print("\n往返直飞 · 含税总价 · 1 成人 · CAD")
 if any(a.get("mu_unpriced") for a in alerts):
     print("\n> Google 不在服务端给东航报价，标 ⚠️ 的日期东航也飞直飞且可能更便宜。")
 print("\n> 这是 Telegram 推送失败后的兜底通知。")

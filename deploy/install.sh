@@ -35,7 +35,7 @@ if [ ! -f .env ]; then
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 
-# The one-way watch criteria are shared by both scanners in scripts/watch.py.
+# The round-trip watch criteria are shared by both scanners in scripts/watch.py.
 # These control the amount of scanning per run.
 SLICES=24
 JS_PER_RUN=12
