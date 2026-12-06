@@ -10,6 +10,7 @@ import os
 import sys
 
 from alert_display import booking_site, business_alerts
+from watch import cad
 
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 
@@ -37,20 +38,20 @@ if not alerts:
     sys.exit(0)
 
 best = alerts[0]
-print(f"**{best['cabin_zh']} CA${best['price']:,}** {best.get('route','')} — "
-      f"{best['dep']} → {best['ret']}（{best['days']} 天）\n")
-print("| 舱位 | 航线 | 价格 | 变化 | 出发 | 返回 | 天数 | 触发原因 | 东航 |")
-print("|---|---|---|---|---|---|---|---|---|")
+print(f"**{best['cabin_zh']} CA${cad(best['price'])}** {best.get('route','')} — "
+      f"{best['dep']} 出发 · 单程直飞\n")
+print("| 舱位 | 航线 | 价格 | 变化 | 出发 | 触发原因 | 东航 |")
+print("|---|---|---|---|---|---|---|")
 for a in alerts:
     drop = (a["prev"] - a["price"]) if a.get("prev") else 0
-    delta = f"↓{drop:,}" if drop > 0 else "—"
+    delta = f"↓{cad(drop)}" if drop > 0 else "—"
     print(
         f"| {a['cabin_zh']} | {a.get('route','')} | "
-        f"[{booking_site(a['url'])} · CA${a['price']:,}]({a['url']}) | {delta} | "
-        f"{a['dep']} | {a['ret']} | {a['days']} | {a['why']} | "
+        f"[{booking_site(a['url'])} · CA${cad(a['price'])}]({a['url']}) | {delta} | "
+        f"{a['dep']} | {a['why']} | "
         f"{'⚠️ 同日有直飞，Google 未报价' if a.get('mu_unpriced') else '—'} |"
     )
-print("\n往返含税 · 1 成人 · CAD")
+print("\n单程直飞含税 · 1 成人 · CAD")
 if any(a.get("mu_unpriced") for a in alerts):
     print("\n> Google 不在服务端给东航报价，标 ⚠️ 的日期东航也飞直飞且可能更便宜。")
 print("\n> 这是 Telegram 推送失败后的兜底通知。")

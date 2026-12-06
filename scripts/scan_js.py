@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""Scan Trip.com with a real browser for nonstop YYZ<->PEK/PVG fares.
-
-Why this exists alongside scan.py:
-
-Google Flights is fast to scrape but only ever prices Air Canada on these
-routes. Air China is marked "Price unavailable" even in a fully rendered
-browser, and China Eastern is unpriced on every 2027 date tested - so Google
-cannot see Toronto-Beijing at all, and misses the cheaper carrier on
-Toronto-Shanghai. Measured 2027-02-10 business: Google 10,558 (AC only),
-Trip.com 6,386.
-
-Trip.com renders its prices client-side, so this needs a real browser. That
-makes it ~40s per query instead of ~2s, which is why it runs on its own slow
-timer over a rotating slice rather than on the 30-minute scan.
-
-Writes the same alert schema as scan.py, so notify.py handles both.
-"""
+"""Scan Trip.com for one-way nonstop business fares from Beijing or Shanghai to Toronto."""
 import json
 import os
 import random
@@ -23,38 +7,17 @@ import re
 import shutil
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
 from playwright.sync_api import sync_playwright
 
-from routes import monitored_routes
-
-# Trip.com searches all airports in each city.
-ROUTES = monitored_routes("JS_ROUTES", "yto", "sha", "bjs")
-CITY_ZH = {"yto": "多伦多", "bjs": "北京", "sha": "上海"}
-# Trip.com cabin codes
-CABINS = {"business": "c"}
-CABIN_ZH = {"business": "商务"}
+from watch import (GOOGLE_ROUTE_FOR_TRIP, TRIP_ROUTES, departure_dates, make_alert,
+                   matching_price, price_key)
 
 STATE_PATH = os.environ.get("JS_STATE_PATH", "state/prices_js.json")
 GOOGLE_STATE = os.environ.get("STATE_PATH", "state/prices.json")
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 
-THRESHOLDS = {
-    "business": int(os.environ.get("ALERT_BUSINESS", 5000)),
-}
-# Drop alerts are off by default: a fare that fell a long way but is still
-# far above target is a real price movement with no action value. Set
-# ALERT_DROP to a positive number to turn them back on.
-DROP_DELTA = int(os.environ.get("ALERT_DROP", 0))
-DROP_CEILING = {
-    "business": int(os.environ.get("DROP_CEILING_BUSINESS", 6000)),
-}
-
-WINDOW_START = os.environ.get("WINDOW_START", "2027-01-01")
-WINDOW_END = os.environ.get("WINDOW_END", "2027-12-31")
-TRIP_LENGTHS = [int(x) for x in os.environ.get("TRIP_LENGTHS", "14,21,28").split(",")]
-MAX_WEEKDAYS = int(os.environ.get("MAX_WEEKDAYS", 20))
 # A browser query costs ~40s, so each run takes a thin slice of the window.
 PER_RUN = int(os.environ.get("JS_PER_RUN", 16))
 NAV_TIMEOUT = int(os.environ.get("JS_NAV_TIMEOUT", 120)) * 1000
@@ -62,8 +25,8 @@ SETTLE_MAX = int(os.environ.get("JS_SETTLE_MAX", 70))
 
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/156.0.0.0 Safari/537.36")
-PRICE_RE = re.compile(r"CAD\s?([\d,]{4,9})")
-CHEAPEST_RE = re.compile(r"Cheapest\s*\n\s*CAD\s?([\d,]{4,9})")
+PRICE_RE = re.compile(r"CAD\s?(\d[\d,]*(?:\.\d{2})?)")
+CHEAPEST_RE = re.compile(r"Cheapest\s*\n\s*CAD\s?(\d[\d,]*(?:\.\d{2})?)")
 NO_SERVICE_RE = re.compile(
     r"no available flights found|No direct flights found", re.I)
 AIRLINE_RE = re.compile(
@@ -71,74 +34,37 @@ AIRLINE_RE = re.compile(
     r"Hainan Airlines|Xiamen Air)")
 
 
-def url(dc, ac, dep, ret, cls):
+def url(dc, ac, dep):
     return (f"https://ca.trip.com/flights/showfarefirst?dcity={dc}&acity={ac}"
-            f"&ddate={dep}&rdate={ret}&triptype=rt&class={cls}&quantity=1"
+            f"&ddate={dep}&triptype=ow&class=c&quantity=1"
             f"&nonstoponly=on&locale=en-CA&curr=CAD")
 
 
-def weekdays_between(d1, d2):
-    days = (d2 - d1).days + 1
-    full_weeks, rem = divmod(days, 7)
-    count = full_weeks * 5
-    for i in range(rem):
-        if (d1 + timedelta(days=full_weeks * 7 + i)).weekday() < 5:
-            count += 1
-    return count
-
-
-def google_leads(limit):
-    """Dates the fast Google scan already found cheap, best first.
-
-    A browser query costs ~60s against ~2s for the HTML scraper, so sweeping
-    the whole window here would take weeks per pass. Spend them verifying the
-    dates Google already likes - that is where Trip.com's extra carriers are
-    most likely to undercut it.
-    """
+def google_leads(limit, targets):
+    """Recheck the lowest matching Google one-way prices on Trip.com."""
     if limit <= 0:
         return []
     try:
         prices = json.load(open(GOOGLE_STATE)).get("prices", {})
     except (OSError, json.JSONDecodeError):
         return []
-    AIRPORT_TO_CITY = {"YYZ": "yto", "PVG": "sha", "PEK": "bjs"}
     rows = []
-    for key, price in prices.items():
-        try:
-            cabin, pair, dep, ret = key.split("|")
-            o, d = AIRPORT_TO_CITY.get(pair[:3]), AIRPORT_TO_CITY.get(pair[3:])
-        except ValueError:
-            continue
-        if cabin not in CABINS or (o, d) not in ROUTES or dep <= date.today().isoformat():
-            continue
-        rows.append((price, (o, d, dep, ret)))
+    for dc, ac, dep in targets:
+        origin, dest = GOOGLE_ROUTE_FOR_TRIP[dc, ac]
+        price = prices.get(price_key(origin, dest, dep))
+        if price is not None:
+            rows.append((price, (dc, ac, dep)))
     rows.sort()
-    out = []
-    for _, t in rows:
-        if t not in out:
-            out.append(t)
-        if len(out) >= limit:
-            break
-    return out
+    return [target for _, target in rows[:limit]]
 
 
 def build_targets(cursor):
-    start = max(date.fromisoformat(WINDOW_START), date.today() + timedelta(days=1))
-    end = date.fromisoformat(WINDOW_END)
-    full = []
-    d = start
-    while d <= end:
-        for n in TRIP_LENGTHS:
-            ret = d + timedelta(days=n)
-            if weekdays_between(d, ret) <= MAX_WEEKDAYS:
-                for dc, ac in ROUTES:
-                    full.append((dc, ac, d.isoformat(), ret.isoformat()))
-        d += timedelta(days=1)
+    full = [(dc, ac, dep) for dep in departure_dates() for dc, ac in TRIP_ROUTES]
     if not full:
         return [], 0
     # Resume at the first unswept itinerary. With a fixed stride, cheap
     # Shanghai leads could consume the budget before the Beijing rows on every run.
-    leads = google_leads(PER_RUN // 2)
+    leads = google_leads(PER_RUN // 2, full)
     targets, seen = list(leads), set(leads)
     cursor %= len(full)
     for _ in range(len(full)):
@@ -185,7 +111,7 @@ def scrape(page, u):
     m = CHEAPEST_RE.search(seg) or PRICE_RE.search(seg)
     if not m:
         return None, [], "timeout"
-    return (int(m.group(1).replace(",", "")),
+    return (float(m.group(1).replace(",", "")),
             sorted(set(AIRLINE_RE.findall(seg))), "ok")
 
 
@@ -214,54 +140,33 @@ def main():
         ctx = browser.new_context(locale="en-CA", user_agent=UA,
                                   viewport={"width": 1400, "height": 1200})
         try:
-            for dc, ac, dep, ret in targets:
-                days = (date.fromisoformat(ret) - date.fromisoformat(dep)).days
-                for cabin, cls in CABINS.items():
-                    attempts += 1
-                    page = ctx.new_page()
-                    try:
-                        price, airlines, status = scrape(
-                            page, url(dc, ac, dep, ret, cls))
-                    except Exception as exc:  # noqa: BLE001 - one bad page must not kill the run
-                        print(f"  ! {dc}->{ac} {dep} {cabin}: {type(exc).__name__}",
-                              file=sys.stderr)
-                        price, airlines, status = None, [], "timeout"
-                    finally:
-                        page.close()
+            for dc, ac, dep in targets:
+                attempts += 1
+                search_url = url(dc, ac, dep)
+                page = ctx.new_page()
+                try:
+                    price, airlines, status = scrape(page, search_url)
+                except Exception as exc:  # One failed search should not stop the sweep.
+                    print(f"  ! {dc}->{ac} {dep}: {type(exc).__name__}", file=sys.stderr)
+                    price, airlines, status = None, [], "timeout"
+                finally:
+                    page.close()
 
-                    if price is None:
-                        if status == "no-nonstop":
-                            no_service += 1
-                            print(f"  {cabin:8} {dc}->{ac} {dep}  no nonstop service")
-                        else:
-                            misses += 1
-                        continue
+                if price is None:
+                    if status == "no-nonstop":
+                        no_service += 1
+                    else:
+                        misses += 1
+                    continue
 
-                    key = f"{cabin}|{dc}{ac}|{dep}|{ret}"
-                    prev = old.get(key)
-                    new[key] = price
-                    why = None
-                    if price <= THRESHOLDS[cabin]:
-                        why = f"低于阈值 CA${THRESHOLDS[cabin]:,}"
-                    elif (DROP_DELTA > 0 and prev
-                          and prev - price >= DROP_DELTA
-                          and price <= DROP_CEILING[cabin]):
-                        why = f"比上次跌了 CA${prev - price:,}"
-                    if why:
-                        alerts.append({
-                            "cabin": cabin, "cabin_zh": CABIN_ZH[cabin],
-                            "route": f"{CITY_ZH.get(dc,dc)}→{CITY_ZH.get(ac,ac)}",
-                            "dep": dep, "ret": ret, "days": days, "price": price,
-                            "prev": prev, "why": why, "mu_unpriced": False,
-                            "source": "Trip.com",
-                            "airlines": airlines,
-                            "url": url(dc, ac, dep, ret, cls),
-                        })
-                    flag = "  <<<" if why else ""
-                    was = f"  (was {prev:,})" if prev else ""
-                    print(f"  {cabin:8} {dc}->{ac} {dep} -> {ret} ({days}d)  "
-                          f"CA${price:,}{was}  {','.join(airlines) or '?'}{flag}")
-                    time.sleep(random.uniform(2, 5))
+                key = price_key(dc, ac, dep)
+                new[key] = price
+                if matching_price(price):
+                    alert = make_alert(dc, ac, dep, price, old.get(key), search_url)
+                    alert.update(source="Trip.com", airlines=airlines)
+                    alerts.append(alert)
+                print(f"  business {dc}->{ac} {dep}  CA${price:,}")
+                time.sleep(random.uniform(2, 5))
         finally:
             browser.close()
 
