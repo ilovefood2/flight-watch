@@ -32,15 +32,14 @@ ROUTES = [tuple(r.split("-")) for r in
           os.environ.get("JS_ROUTES", "yto-bjs,yto-sha,bjs-yto,sha-yto").split(",")]
 CITY_ZH = {"yto": "多伦多", "bjs": "北京", "sha": "上海"}
 # Trip.com cabin codes
-CABINS = {"premium": "s", "business": "c"}
-CABIN_ZH = {"premium": "超经", "business": "商务"}
+CABINS = {"business": "c"}
+CABIN_ZH = {"business": "商务"}
 
 STATE_PATH = os.environ.get("JS_STATE_PATH", "state/prices_js.json")
 GOOGLE_STATE = os.environ.get("STATE_PATH", "state/prices.json")
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 
 THRESHOLDS = {
-    "premium": int(os.environ.get("ALERT_PREMIUM", 3200)),
     "business": int(os.environ.get("ALERT_BUSINESS", 5000)),
 }
 # Drop alerts are off by default: a fare that fell a long way but is still
@@ -48,7 +47,6 @@ THRESHOLDS = {
 # ALERT_DROP to a positive number to turn them back on.
 DROP_DELTA = int(os.environ.get("ALERT_DROP", 0))
 DROP_CEILING = {
-    "premium": int(os.environ.get("DROP_CEILING_PREMIUM", 3800)),
     "business": int(os.environ.get("DROP_CEILING_BUSINESS", 6000)),
 }
 
@@ -108,10 +106,9 @@ def google_leads(limit):
             o, d = AIRPORT_TO_CITY.get(pair[:3]), AIRPORT_TO_CITY.get(pair[3:])
         except ValueError:
             continue
-        if not o or not d or dep <= date.today().isoformat():
+        if cabin not in CABINS or not o or not d or dep <= date.today().isoformat():
             continue
-        # rank by how far above target it sits, so "nearly there" comes first
-        rows.append((price / max(THRESHOLDS.get(cabin, 1), 1), (o, d, dep, ret)))
+        rows.append((price, (o, d, dep, ret)))
     rows.sort()
     out = []
     for _, t in rows:

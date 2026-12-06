@@ -17,6 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from alert_display import booking_site, business_alerts
+
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 MAX_LINES = int(os.environ.get("MAX_ALERT_LINES", 8))
 RETRIES = int(os.environ.get("TELEGRAM_RETRIES", 4))
@@ -94,7 +96,7 @@ def main():
         )
         return
 
-    alerts = data.get("alerts", [])
+    alerts = business_alerts(data)
     if not alerts:
         print("no alerts - staying quiet.")
         return
@@ -123,13 +125,13 @@ def main():
             f"• {a['cabin_zh']} <b>CA${a['price']:,}</b>{delta}　"
             f"{a.get('route','')}　"
             f"{a['dep']} → {a['ret']}（{a['days']}天）{mu}\n"
-            f"　<a href=\"{html.escape(a['url'], quote=True)}\">在 Google Flights 打开</a>"
+            f"　<a href=\"{html.escape(a['url'], quote=True)}\">在 {booking_site(a['url'])} 打开</a>"
             f"　<i>{html.escape(a['why'])}</i>"
         )
     if len(alerts) > MAX_LINES:
         lines.append(f"\n…另有 {len(alerts) - MAX_LINES} 个也符合条件")
 
-    lines.append("\n<i>价格仅为 Air Canada AC27/28 · 往返含税 · 1 成人 · CAD</i>")
+    lines.append("\n<i>往返含税 · 1 成人 · CAD</i>")
     if any_mu:
         lines.append(
             "<i>⚠️ Google 不在服务端给东航报价，标记的日期东航也飞直飞且可能更便宜，"
