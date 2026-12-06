@@ -35,22 +35,9 @@ if [ ! -f .env ]; then
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 
-# Scan window and scope
-WINDOW_START=2027-01-01
-WINDOW_END=2027-12-31
-# Toronto–Shanghai and Toronto–Beijing are always scanned in both directions.
-# Extra Google airport pairs can be added with ROUTES.
-TRIP_LENGTHS=14,21,28
-MAX_WEEKDAYS=20
+# The one-way watch criteria are shared by both scanners in scripts/watch.py.
+# These control the amount of scanning per run.
 SLICES=24
-
-# Alert thresholds (CAD, round trip incl. tax, 1 adult)
-ALERT_BUSINESS=5000
-ALERT_DROP=0
-DROP_CEILING_BUSINESS=6000
-
-# Trip.com browser scan (slow; sees Air China / China Eastern)
-# Extra Trip.com city pairs can be added with JS_ROUTES.
 JS_PER_RUN=12
 ENVEOF
   chmod 600 .env
