@@ -9,6 +9,8 @@ import json
 import os
 import sys
 
+from alert_display import booking_site, business_alerts
+
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 
 try:
@@ -29,7 +31,7 @@ if data.get("blocked"):
     print("这轮价格数据不可信。**没有推送 ≠ 没有便宜票。**")
     sys.exit(0)
 
-alerts = data.get("alerts", [])
+alerts = business_alerts(data)
 if not alerts:
     print("(no alerts)")
     sys.exit(0)
@@ -44,10 +46,11 @@ for a in alerts:
     delta = f"↓{drop:,}" if drop > 0 else "—"
     print(
         f"| {a['cabin_zh']} | {a.get('route','')} | "
-        f"[CA${a['price']:,}]({a['url']}) | {delta} | "
+        f"[{booking_site(a['url'])} · CA${a['price']:,}]({a['url']}) | {delta} | "
         f"{a['dep']} | {a['ret']} | {a['days']} | {a['why']} | "
         f"{'⚠️ 同日有直飞，Google 未报价' if a.get('mu_unpriced') else '—'} |"
     )
-print("\n价格仅为 Air Canada 直飞 · 往返含税 · 1 成人 · CAD")
-print("\n> Google 不在服务端给东航报价，标 ⚠️ 的日期东航也飞直飞且可能更便宜。")
+print("\n往返含税 · 1 成人 · CAD")
+if any(a.get("mu_unpriced") for a in alerts):
+    print("\n> Google 不在服务端给东航报价，标 ⚠️ 的日期东航也飞直飞且可能更便宜。")
 print("\n> 这是 Telegram 推送失败后的兜底通知。")

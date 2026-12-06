@@ -29,15 +29,14 @@ from datetime import date, datetime, timedelta
 # Round trips originating at each end. These are different fare markets.
 ROUTES = [tuple(r.split("-")) for r in
           os.environ.get("ROUTES", "YYZ-PVG,PVG-YYZ").split(",")]
-CABINS = {"premium": 2, "business": 3}  # Google Flights seat-class enum
-CABIN_ZH = {"premium": "超经", "business": "商务"}
+CABINS = {"business": 3}  # Google Flights seat-class enum
+CABIN_ZH = {"business": "商务"}
 
 STATE_PATH = os.environ.get("STATE_PATH", "state/prices.json")
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 
 # Hard ceilings (CAD, round trip, incl. tax, 1 adult).
 THRESHOLDS = {
-    "premium": int(os.environ.get("ALERT_PREMIUM", 3200)),
     "business": int(os.environ.get("ALERT_BUSINESS", 5000)),
 }
 # Also alert on a drop of at least this much versus the previous reading, but
@@ -50,7 +49,6 @@ THRESHOLDS = {
 # ALERT_DROP to a positive number to turn them back on.
 DROP_DELTA = int(os.environ.get("ALERT_DROP", 0))
 DROP_CEILING = {
-    "premium": int(os.environ.get("DROP_CEILING_PREMIUM", 3800)),
     "business": int(os.environ.get("DROP_CEILING_BUSINESS", 6000)),
 }
 
@@ -145,7 +143,7 @@ def booking_horizon(cache):
         mid = lo + timedelta(days=(hi - lo).days // 2)
         p, _, _ = cheapest(flight_url(mid.isoformat(),
                                       (mid + timedelta(days=14)).isoformat(),
-                                      2, *ROUTES[0]))
+                                      CABINS["business"], *ROUTES[0]))
         if p:
             lo = mid
         else:
