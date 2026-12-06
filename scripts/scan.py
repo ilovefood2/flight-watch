@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scan Google Flights for one-way nonstop business fares to Toronto."""
+"""Scan Google Flights for nonstop round-trip business fares from China to Toronto."""
 import base64
 import json
 import os
@@ -11,14 +11,15 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 
-from watch import GOOGLE_ROUTES, departure_dates, make_alert, matching_price, price_key
+from watch import (DEPARTURES, GOOGLE_ROUTES, make_alert, matching_price, price_key,
+                   search_window, sweep_targets, valid_dates)
 
 STATE_PATH = os.environ.get("STATE_PATH", "state/prices.json")
 ALERTS_PATH = os.environ.get("ALERTS_PATH", "alerts.json")
 SLICES = max(1, int(os.environ.get("SLICES", 24)))
 
 # Reference searches used to detect pages that return no fares.
-WATCHLIST = [("PVG", "YYZ", "2027-02-10"), ("PVG", "YYZ", "2027-05-12")]
+WATCHLIST = [("PVG", "YYZ", "2027-02-10", "2027-02-24"), ("PVG", "YYZ", "2027-05-12", "2027-05-26")]
 
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -52,10 +53,10 @@ def _leg(d, a, b):
     return _ld(3, _ld(2, d.encode()) + _vf(5, 0) + _ap(13, a) + _ap(14, b))
 
 
-def flight_url(dep, origin, dest):
-    """One leg, zero stops, one adult, business cabin, one-way trip type."""
-    body = (_vf(1, 28) + _vf(2, 2) + _leg(dep, origin, dest)
-            + _vf(8, 1) + _vf(9, 3) + _vf(14, 1) + _vf(19, 2))
+def flight_url(dep, ret, origin, dest):
+    """Round trip with nonstop legs in both directions, one adult in business."""
+    body = (_vf(1, 28) + _vf(2, 2) + _leg(dep, origin, dest) + _leg(ret, dest, origin)
+            + _vf(8, 1) + _vf(9, 3) + _vf(14, 1) + _vf(19, 1))
     tfs = base64.urlsafe_b64encode(body).decode().rstrip("=")
     return f"https://www.google.com/travel/flights/search?tfs={tfs}&hl=en&curr=CAD"
 
@@ -82,12 +83,12 @@ def cheapest(url, retries=3):
     return None, True, False
 
 
-def build_targets():
-    dates = departure_dates()
-    slice_no = int(time.time() // 1800) % SLICES
-    targets = [target for target in WATCHLIST if target[2] in dates]
-    targets.extend((o, d, dep) for dep in dates[slice_no::SLICES] for o, d in GOOGLE_ROUTES)
-    return list(dict.fromkeys(targets))
+def build_targets(cursor):
+    window = search_window()
+    refs = [t for t in WATCHLIST if valid_dates(t[2], t[3], window)]
+    budget = ((len(DEPARTURES) + SLICES - 1) // SLICES) * len(GOOGLE_ROUTES)
+    targets, next_cursor = sweep_targets(GOOGLE_ROUTES, cursor, budget, window, refs)
+    return refs + targets, next_cursor
 
 
 def main():
@@ -104,22 +105,23 @@ def main():
     canary_total = canary_priced = 0
     watch = set(WATCHLIST)
 
-    for origin, dest, dep in build_targets():
-        is_canary = (origin, dest, dep) in watch
+    targets, next_cursor = build_targets(state.get("roundtrip_cursor", 0))
+    for origin, dest, dep, ret in targets:
+        is_canary = (origin, dest, dep, ret) in watch
         attempts += 1
         canary_total += is_canary
-        url = flight_url(dep, origin, dest)
+        url = flight_url(dep, ret, origin, dest)
         price, failed, mu_unpriced = cheapest(url)
         failures += failed
         if price is None:
             continue
         priced += 1
         canary_priced += is_canary
-        key = price_key(origin, dest, dep)
+        key = price_key(origin, dest, dep, ret)
         new[key] = price
         if matching_price(price):
-            alerts.append(make_alert(origin, dest, dep, price, old.get(key), url, mu_unpriced))
-        print(f"  business {origin}->{dest} {dep}  CA${price:,}")
+            alerts.append(make_alert(origin, dest, dep, ret, price, old.get(key), url, mu_unpriced))
+        print(f"  business {origin}->{dest} {dep} / {ret}  CA${price:,}")
         time.sleep(random.uniform(1.0, 2.2))
 
     # Two ways to be blocked, and the second is the sneaky one:
@@ -135,7 +137,7 @@ def main():
     alerts.sort(key=lambda a: a["price"])
     os.makedirs(os.path.dirname(STATE_PATH) or ".", exist_ok=True)
     json.dump({"updated": datetime.now().astimezone().isoformat(timespec="seconds"),
-               "prices": new},
+               "roundtrip_cursor": next_cursor, "prices": new},
               open(STATE_PATH, "w"), indent=1, sort_keys=True)
     json.dump({"alerts": alerts, "blocked": blocked, "hard_blocked": hard_blocked,
                "soft_blocked": soft_blocked, "attempts": attempts,

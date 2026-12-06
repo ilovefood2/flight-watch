@@ -1,5 +1,5 @@
 [Unit]
-Description=Nonstop business fare scan (Shanghai or Beijing to Toronto, one way, 2027)
+Description=Nonstop business fare scan (Shanghai or Beijing to Toronto, round trip, 2027)
 After=network-online.target
 Wants=network-online.target
 
